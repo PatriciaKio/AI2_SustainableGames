@@ -1,0 +1,383 @@
+
+import React, { useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Droplets, RotateCcw, Play, Trophy, AlertTriangle, Leaf, Wallet, Mountain, BookOpen } from "lucide-react";
+
+const LEVELS = [
+  {
+    id: 1,
+    title: "Level 1: Efficient Delivery",
+    sdg: "SDG 6.4 — Water-use efficiency",
+    lesson: "Move water from source to farm using the shortest workable route.",
+    briefing: "A farming district needs irrigation. Your first task is to deliver water efficiently while keeping construction cost low.",
+    source: { x: 10, y: 18 },
+    target: { x: 84, y: 72 },
+    budget: 115,
+    minScore: 65,
+    zones: [
+      { type: "hill", x: 42, y: 22, w: 22, h: 20, label: "High ground" },
+      { type: "eco", x: 18, y: 58, w: 24, h: 20, label: "Wetland" }
+    ]
+  },
+  {
+    id: 2,
+    title: "Level 2: Elevation and Flow",
+    sdg: "SDG 6.5 — Integrated water resources management",
+    lesson: "Terrain changes how well water flows. Avoid unnecessary uphill routing.",
+    briefing: "The landscape has steep high ground. Use slope wisely so the irrigation system works with the terrain, not against it.",
+    source: { x: 12, y: 75 },
+    target: { x: 86, y: 22 },
+    budget: 130,
+    minScore: 70,
+    zones: [
+      { type: "hill", x: 32, y: 28, w: 32, h: 35, label: "Steep terrain" },
+      { type: "drain", x: 58, y: 62, w: 24, h: 11, label: "Existing drain" }
+    ]
+  },
+  {
+    id: 3,
+    title: "Level 3: Protect Water Quality",
+    sdg: "SDG 6.3 — Reduce pollution and improve water quality",
+    lesson: "A route can deliver water but still be unsustainable if it passes through pollutant sources.",
+    briefing: "A pesticide-rich field sits between the source and the farm. Avoid contamination even if the safer path is longer.",
+    source: { x: 9, y: 50 },
+    target: { x: 88, y: 50 },
+    budget: 150,
+    minScore: 75,
+    zones: [
+      { type: "pollution", x: 39, y: 34, w: 23, h: 32, label: "Pollutant source" },
+      { type: "eco", x: 66, y: 12, w: 20, h: 18, label: "Habitat" },
+      { type: "drain", x: 20, y: 74, w: 50, h: 8, label: "Drainage corridor" }
+    ]
+  },
+  {
+    id: 4,
+    title: "Level 4: Systems Tradeoffs",
+    sdg: "SDG 6, SDG 11, SDG 13, SDG 15",
+    lesson: "Sustainable irrigation balances cost, delivery, pollution risk, terrain, climate resilience, and ecosystem protection.",
+    briefing: "This final integrated challenge combines all system variables. Design a route that is efficient, safe, affordable, and environmentally protective.",
+    source: { x: 8, y: 18 },
+    target: { x: 90, y: 82 },
+    budget: 170,
+    minScore: 80,
+    zones: [
+      { type: "pollution", x: 30, y: 18, w: 22, h: 24, label: "Industrial runoff" },
+      { type: "hill", x: 50, y: 43, w: 25, h: 26, label: "Erosion risk" },
+      { type: "eco", x: 15, y: 62, w: 28, h: 24, label: "Wetland" },
+      { type: "drain", x: 52, y: 78, w: 28, h: 8, label: "Existing drain" }
+    ]
+  }
+];
+
+const ZONE_STYLES = {
+  pollution: { fill: "#fca5a5", stroke: "#dc2626", icon: "⚠", text: "Pollution" },
+  hill: { fill: "#fed7aa", stroke: "#ea580c", icon: "▲", text: "Elevation" },
+  eco: { fill: "#bbf7d0", stroke: "#16a34a", icon: "♣", text: "Ecosystem" },
+  drain: { fill: "#bfdbfe", stroke: "#2563eb", icon: "≈", text: "Drainage" }
+};
+
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function pointInZone(p, z) {
+  return p.x >= z.x && p.x <= z.x + z.w && p.y >= z.y && p.y <= z.y + z.h;
+}
+
+function segmentSamples(points) {
+  const samples = [];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const d = distance(a, b);
+    const steps = Math.max(2, Math.ceil(d / 2));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      samples.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+  }
+  return samples;
+}
+
+function calculateScore(level, path) {
+  if (path.length < 2) {
+    return {
+      tested: false,
+      total: 0,
+      delivery: 0,
+      cost: 0,
+      quality: 0,
+      terrain: 0,
+      ecosystem: 0,
+      length: 0,
+      intersections: {},
+      notes: ["Draw a path from the water source to the target farm, then test the flow."]
+    };
+  }
+
+  const startGap = distance(path[0], level.source);
+  const endGap = distance(path[path.length - 1], level.target);
+  const length = path.slice(1).reduce((sum, p, i) => sum + distance(path[i], p), 0);
+  const samples = segmentSamples(path);
+  const intersections = { pollution: 0, hill: 0, eco: 0, drain: 0 };
+
+  for (const sample of samples) {
+    for (const z of level.zones) {
+      if (pointInZone(sample, z)) intersections[z.type] += 1;
+    }
+  }
+
+  const connected = startGap <= 10 && endGap <= 10;
+  const delivery = Math.max(0, Math.min(100, 100 - startGap * 4 - endGap * 4 + (connected ? 10 : -20)));
+  const cost = Math.max(0, Math.min(100, 110 - (length / level.budget) * 100 + intersections.drain * 0.35));
+  const quality = Math.max(0, 100 - intersections.pollution * 2.8);
+  const terrain = Math.max(0, 100 - intersections.hill * 1.35);
+  const ecosystem = Math.max(0, 100 - intersections.eco * 1.7);
+  const total = Math.round(delivery * 0.3 + cost * 0.2 + quality * 0.2 + terrain * 0.15 + ecosystem * 0.15);
+
+  const notes = [];
+  if (!connected) notes.push("The route must begin near the source and end near the target farm.");
+  if (cost < 55) notes.push("Construction cost is high. Try a shorter path or use existing drainage where appropriate.");
+  if (quality < 70) notes.push("Water quality risk is high. Reroute around pollutant sources.");
+  if (terrain < 70) notes.push("Terrain risk is high. Avoid carving through steep/high-elevation zones.");
+  if (ecosystem < 70) notes.push("Ecosystem impact is high. Protect wetlands and habitat areas.");
+  if (total >= level.minScore) notes.push("Strong design: your route balances delivery, cost, quality, terrain, and ecosystem factors.");
+  if (notes.length === 0) notes.push("Good attempt. Fine-tune your route to improve the sustainability score.");
+
+  return { tested: true, total, delivery: Math.round(delivery), cost: Math.round(cost), quality: Math.round(quality), terrain: Math.round(terrain), ecosystem: Math.round(ecosystem), length: Math.round(length), intersections, notes };
+}
+
+function Metric({ icon: Icon, label, value }) {
+  return (
+    <div className="rounded-2xl bg-white/80 p-3 shadow-sm border border-slate-100">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm text-slate-600"><Icon className="h-4 w-4" />{label}</div>
+        <div className="font-semibold text-slate-900">{value}</div>
+      </div>
+      <div className="mt-2 h-2 rounded-full bg-slate-100 overflow-hidden">
+        <div className={`h-full rounded-full ${value >= 80 ? "bg-emerald-500" : value >= 60 ? "bg-amber-500" : "bg-red-500"}`} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export default function FlowWiseGame() {
+  const [levelIndex, setLevelIndex] = useState(0);
+  const [path, setPath] = useState([]);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [result, setResult] = useState(null);
+  const [reflection, setReflection] = useState("");
+
+  const level = LEVELS[levelIndex];
+  const currentResult = result || calculateScore(level, path);
+  const passed = currentResult.tested && currentResult.total >= level.minScore;
+
+  const pathD = useMemo(() => {
+    if (!path.length) return "";
+    return path.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
+  }, [path]);
+
+  function eventPoint(e) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    return { x: ((e.clientX - rect.left) / rect.width) * 100, y: ((e.clientY - rect.top) / rect.height) * 100 };
+  }
+
+  function startDraw(e) {
+    const p = eventPoint(e);
+    setPath([p]);
+    setResult(null);
+    setIsDrawing(true);
+  }
+
+  function moveDraw(e) {
+    if (!isDrawing) return;
+    const p = eventPoint(e);
+    setPath(prev => {
+      const last = prev[prev.length - 1];
+      if (last && distance(last, p) < 1.5) return prev;
+      return [...prev, p];
+    });
+  }
+
+  function endDraw() {
+    setIsDrawing(false);
+  }
+
+  function resetPath() {
+    setPath([]);
+    setResult(null);
+  }
+
+  function testFlow() {
+    setResult(calculateScore(level, path));
+  }
+
+  function nextLevel() {
+    setLevelIndex(i => Math.min(LEVELS.length - 1, i + 1));
+    setPath([]);
+    setResult(null);
+    setReflection("");
+  }
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-cyan-50 to-emerald-50 p-4 md:p-6 text-slate-900">
+      <div className="mx-auto max-w-7xl space-y-5">
+        <motion.div initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 mb-2">
+              <div className="rounded-2xl bg-blue-600 p-2 text-white shadow-md"><Droplets className="h-6 w-6" /></div>
+              <Badge className="rounded-full bg-emerald-100 text-emerald-800 hover:bg-emerald-100">Serious game prototype</Badge>
+            </div>
+            <h1 className="text-3xl md:text-5xl font-bold tracking-tight">FlowWise</h1>
+            <p className="mt-2 text-slate-600 max-w-3xl">Design sustainable irrigation routes by balancing water delivery, cost, water quality, terrain, and ecosystem protection.</p>
+          </div>
+          <div className="flex gap-2 flex-wrap">
+            {LEVELS.map((l, i) => (
+              <Button key={l.id} variant={i === levelIndex ? "default" : "outline"} className="rounded-2xl" onClick={() => { setLevelIndex(i); resetPath(); setReflection(""); }}>
+                {l.id}
+              </Button>
+            ))}
+          </div>
+        </motion.div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <Card className="lg:col-span-2 rounded-3xl shadow-xl border-white/70 overflow-hidden">
+            <CardHeader className="bg-white/70 pb-3">
+              <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-2">
+                <div>
+                  <CardTitle className="text-xl md:text-2xl">{level.title}</CardTitle>
+                  <p className="mt-1 text-sm text-slate-600">{level.briefing}</p>
+                </div>
+                <Badge variant="secondary" className="rounded-full w-fit">Need {level.minScore}+ to pass</Badge>
+              </div>
+            </CardHeader>
+            <CardContent className="p-4">
+              <div className="relative rounded-3xl overflow-hidden border border-slate-200 bg-gradient-to-br from-lime-100 via-emerald-100 to-sky-100 shadow-inner">
+                <svg
+                  viewBox="0 0 100 100"
+                  className="w-full aspect-[4/3] touch-none select-none cursor-crosshair"
+                  onPointerDown={startDraw}
+                  onPointerMove={moveDraw}
+                  onPointerUp={endDraw}
+                  onPointerLeave={endDraw}
+                >
+                  <defs>
+                    <pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse">
+                      <path d="M 10 0 L 0 0 0 10" fill="none" stroke="rgba(15,23,42,0.08)" strokeWidth="0.25" />
+                    </pattern>
+                  </defs>
+                  <rect width="100" height="100" fill="url(#grid)" />
+
+                  {level.zones.map((z, i) => {
+                    const style = ZONE_STYLES[z.type];
+                    return (
+                      <g key={`${z.type}-${i}`}>
+                        <rect x={z.x} y={z.y} width={z.w} height={z.h} rx="3" fill={style.fill} stroke={style.stroke} strokeWidth="0.8" opacity="0.78" />
+                        <text x={z.x + z.w / 2} y={z.y + z.h / 2 - 1} textAnchor="middle" fontSize="4.2" fontWeight="700" fill="#0f172a">{style.icon}</text>
+                        <text x={z.x + z.w / 2} y={z.y + z.h / 2 + 5} textAnchor="middle" fontSize="2.6" fill="#0f172a">{z.label}</text>
+                      </g>
+                    );
+                  })}
+
+                  <circle cx={level.source.x} cy={level.source.y} r="4.2" fill="#2563eb" stroke="white" strokeWidth="1.4" />
+                  <text x={level.source.x} y={level.source.y - 6} textAnchor="middle" fontSize="3.3" fontWeight="700" fill="#1d4ed8">SOURCE</text>
+
+                  <rect x={level.target.x - 4.5} y={level.target.y - 4.5} width="9" height="9" rx="2" fill="#16a34a" stroke="white" strokeWidth="1.4" />
+                  <text x={level.target.x} y={level.target.y + 9} textAnchor="middle" fontSize="3.3" fontWeight="700" fill="#15803d">FARM</text>
+
+                  {pathD && <path d={pathD} fill="none" stroke="#0ea5e9" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />}
+                  {result?.tested && pathD && <path d={pathD} fill="none" stroke="#ffffff" strokeWidth="0.8" strokeLinecap="round" strokeDasharray="1.8 2.2" opacity="0.9" />}
+                </svg>
+              </div>
+
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button onClick={testFlow} className="rounded-2xl"><Play className="mr-2 h-4 w-4" /> Test water flow</Button>
+                <Button onClick={resetPath} variant="outline" className="rounded-2xl"><RotateCcw className="mr-2 h-4 w-4" /> Reset route</Button>
+                <Button onClick={nextLevel} disabled={!passed || levelIndex === LEVELS.length - 1} variant="secondary" className="rounded-2xl"><Trophy className="mr-2 h-4 w-4" /> Next level</Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="space-y-5">
+            <Card className="rounded-3xl shadow-lg border-white/70">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-xl"><BookOpen className="h-5 w-5 text-blue-600" /> Learning Brief</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                <div className="rounded-2xl bg-blue-50 border border-blue-100 p-3">
+                  <div className="font-semibold text-blue-900">Lesson</div>
+                  <p className="text-blue-900/80">{level.lesson}</p>
+                </div>
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-100 p-3">
+                  <div className="font-semibold text-emerald-900">UN SDG Connection</div>
+                  <p className="text-emerald-900/80">{level.sdg}</p>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  {Object.entries(ZONE_STYLES).map(([key, z]) => (
+                    <div key={key} className="flex items-center gap-2 rounded-xl bg-white p-2 border border-slate-100">
+                      <span className="font-bold">{z.icon}</span><span>{z.text}</span>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="rounded-3xl shadow-lg border-white/70">
+              <CardHeader>
+                <CardTitle className="text-xl">Score Dashboard</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className={`rounded-3xl p-4 text-center ${passed ? "bg-emerald-100 text-emerald-900" : "bg-white"}`}>
+                  <div className="text-sm text-slate-600">Sustainability Score</div>
+                  <div className="text-5xl font-bold">{currentResult.total}</div>
+                  <div className="text-xs text-slate-500">Route length: {currentResult.length}</div>
+                </div>
+                <Metric icon={Droplets} label="Water delivery" value={currentResult.delivery} />
+                <Metric icon={Wallet} label="Cost control" value={currentResult.cost} />
+                <Metric icon={AlertTriangle} label="Water quality" value={currentResult.quality} />
+                <Metric icon={Mountain} label="Terrain safety" value={currentResult.terrain} />
+                <Metric icon={Leaf} label="Ecosystem care" value={currentResult.ecosystem} />
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <Card className="rounded-3xl shadow-lg border-white/70">
+            <CardHeader>
+              <CardTitle className="text-xl">Design Feedback</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ul className="space-y-2">
+                {currentResult.notes.map((note, i) => (
+                  <li key={i} className="rounded-2xl bg-white/80 border border-slate-100 p-3 text-sm flex gap-2">
+                    <span className="mt-0.5">•</span><span>{note}</span>
+                  </li>
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-3xl shadow-lg border-white/70">
+            <CardHeader>
+              <CardTitle className="text-xl">Reflection Prompt</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm text-slate-600">What tradeoff most affected your irrigation design in this level, and how did you revise your route?</p>
+              <textarea
+                value={reflection}
+                onChange={e => setReflection(e.target.value)}
+                placeholder="Example: I chose a longer route to avoid polluted land, which lowered cost efficiency but improved water quality..."
+                className="min-h-28 w-full rounded-2xl border border-slate-200 bg-white/80 p-3 text-sm outline-none focus:ring-2 focus:ring-blue-400"
+              />
+              <div className="text-xs text-slate-500">This reflection is for classroom discussion and connects gameplay decisions to sustainability reasoning.</div>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}
